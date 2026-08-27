@@ -1,0 +1,35 @@
+name: 'bolt_dbt_openaiads_package'
+version: '1.0.0'
+config-version: 2
+
+profile: 'bolt_dbt_openaiads_package'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+target-path: "target"  # directory which will store compiled SQL files
+clean-targets:         # directories to be removed by `dbt clean`
+  - "target"
+  - "dbt_packages"
+
+vars:
+    # General vars
+    week_start: 'Monday' # Abbreviation and full name both work
+    currency: "USD"
+
+models:
+  bolt_dbt_openaiads_package:
+    # ephemeral, unlike the sibling packages' *_base schemas: this source is a few
+    # hundred rows, so an incremental day-grain table would be pure ceremony. The
+    # base models inline as CTEs and nothing persists. Flip to `table` + a
+    # `+schema: openaiads_base` if the volume ever justifies it.
+    base:
+      +materialized: ephemeral
+
+    reporting:
+      +schema: reporting
+      +materialized: table

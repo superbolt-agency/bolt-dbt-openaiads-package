@@ -1,0 +1,52 @@
+version: 2
+
+sources:
+  - name: openaiads_raw
+    schema: openaiads_raw
+
+    # Not a Fivetran connector: these tables are written by openai_ads_sync.py
+    # (in-house extractor, see the package README). The *_history / *_insights
+    # split and the source aliases below mirror the Fivetran sources so the models
+    # read the same way as the tiktok/facebook packages.
+    tables:
+      - name: campaigns
+        identifier: campaign_history
+      - name: ad_groups
+        identifier: ad_group_history
+      - name: ads
+        identifier: ad_history
+
+      - name: campaigns_insights
+        identifier: campaigns_insights
+        freshness:
+          warn_after: {count: 48, period: hour}
+        loaded_at_field: _loaded_at
+
+      - name: ad_groups_insights
+        identifier: ad_groups_insights
+      - name: ads_insights
+        identifier: ads_insights
+
+# Tests sit on the reporting models, not the _stg_ feeders: those are ephemeral,
+# so they have no relation in the warehouse for a test to query.
+models:
+  - name: openaiads_performance_by_campaign
+    columns:
+      - name: unique_key
+        tests:
+          - unique
+          - not_null
+
+  - name: openaiads_performance_by_ad_group
+    columns:
+      - name: unique_key
+        tests:
+          - unique
+          - not_null
+
+  - name: openaiads_performance_by_ad
+    columns:
+      - name: unique_key
+        tests:
+          - unique
+          - not_null
