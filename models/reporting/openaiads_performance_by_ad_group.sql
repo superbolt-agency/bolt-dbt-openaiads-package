@@ -1,9 +1,5 @@
 {{ config (
-    alias = target.database + '_openaiads_performance_by_ad_group',
-    materialized = 'incremental',
-    unique_key = 'unique_key',
-    incremental_strategy = 'delete+insert',
-    on_schema_change = 'append_new_columns'
+    alias = target.database + '_openaiads_performance_by_ad_group'
 )}}
 
 {#-
@@ -51,10 +47,6 @@ WITH
     FROM {{ ref('_stg_openaiads_ad_groups_insights') }}
     {%- if var('currency') != 'USD' %}
     LEFT JOIN currency USING(date)
-    {%- endif %}
-    {% if is_incremental() -%}
-    -- Reads max(date) from this model, not from the feeder: the feeder is ephemeral.
-    WHERE date >= date_trunc('year', (select dateadd(day,-30,max(date)) from {{ this }}))::date
     {%- endif %}
     ),
 

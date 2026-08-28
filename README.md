@@ -13,11 +13,17 @@ Two consequences worth knowing before you touch anything:
 
 1. **The transformation cannot be `INTEGRATED`-scheduled.** Sibling channels hang
    their Fivetran transformation off their connector's sync. There is no connector
-   here, so the transformation must be `INTERVAL`-scheduled, timed to run after the
-   extractor's daily load.
-2. **The transformation needs a `dbt deps` step.** Fivetran caches installed
-   packages; one that was never installed will never appear on its own. Without a
-   `dbt deps` step the models silently do not exist.
+   here, so instead the extractor calls
+   `POST /v1/transformations/{id}/run` itself once the load commits. dbt therefore
+   runs strictly behind the data, and a failed load never triggers a run over stale
+   rows. Fivetran's own `INTERVAL` schedule is kept only as a slow fallback.
+2. **A `dbt deps` step is required the first time, and after every package change.**
+   Fivetran caches installed packages: one that was never installed will never
+   appear on its own, and — worse — dbt refuses to run at all while `packages.yml`
+   lists more packages than `dbt_packages/` holds, so adding this package to a
+   client repo breaks *that client's other transformations* until a `dbt deps`
+   runs. Once installed it can be dropped from the steps, but it must come back
+   whenever this package is updated, or Fivetran keeps serving the cached copy.
 
 The raw tables deliberately mirror the Fivetran shape — `*_history` for entities,
 `*_insights` for facts, plus source aliases in `models/base/openaiads.yml` — so
@@ -30,25 +36,30 @@ these models read the same way as the tiktok/facebook packages.
 | `_stg_openaiads_campaigns_insights` | campaign × day | ephemeral |
 | `_stg_openaiads_ad_groups_insights` | ad group × day | ephemeral |
 | `_stg_openaiads_ads_insights` | ad × day | ephemeral |
-| `openaiads_performance_by_campaign` | campaign × date × granularity | incremental table |
-| `openaiads_performance_by_ad_group` | ad group × date × granularity | incremental table |
-| `openaiads_performance_by_ad` | ad × date × granularity | incremental table |
+| `openaiads_performance_by_campaign` | campaign × date × granularity | table |
+| `openaiads_performance_by_ad_group` | ad group × date × granularity | table |
+| `openaiads_performance_by_ad` | ad × date × granularity | table |
 
-The `_stg_*` feeders are **ephemeral** — they compile into CTEs and persist nothing,
-so there is no `openaiads_base` schema. In the sibling packages that layer is an
-incremental table because Fivetran lands the vendor payload across child tables
-(actions, conversions, action values) that must be joined into one row per entity ×
-date over millions of rows. The extractor already writes one clean row per entity ×
-date at a fraction of the volume, so the incremental machinery would cost more than
-it saves. To materialize them if that changes, set `base: +materialized: table` in
-`dbt_project.yml`, add a `+schema: openaiads_base`, and restore an `is_incremental()`
-lookback matching the extractor's replace window.
+**Nothing here is incremental, and that is deliberate.** The sibling packages are
+incremental because Fivetran lands the vendor payload across child tables (actions,
+conversions, action values) that must be joined into one row per entity × date over
+millions of rows. This source is a few hundred rows in total — a full rebuild takes
+seconds, so the reporting models are plain `table` and the `_stg_*` feeders are
+`ephemeral` (compiled into CTEs, persisting nothing, so there is no
+`openaiads_base` schema).
 
-Two things follow from ephemeral, both already handled:
+That is not just simpler, it removes a real failure mode. An earlier version copied
+the sibling packages' `incremental` + `delete+insert` config verbatim. The first run
+built fine; the *second* took the `is_incremental()` branch, whose lookback read
+`max(date)` from `{{ this }}` (it cannot read the feeder — that one is ephemeral),
+and Redshift rejected the generated SQL. Incremental state is only exercised on the
+second run, so this passes every first-run smoke test. Do not reintroduce it unless
+the volume genuinely demands it — and if you do, run it twice before believing it.
+
+Two things still follow from the ephemeral feeders:
 
 - Column lists are introspected from the **source**, never from `ref('_stg_…')` — an
   ephemeral model has no relation in the warehouse to introspect.
-- The incremental lookback reads `max(date)` from `{{ this }}`, not from the feeder.
 - Schema tests sit on the reporting models, not the feeders — dbt cannot test an
   ephemeral model.
 
@@ -129,9 +140,15 @@ repo's `models/reporting/`, not here — same split as every other source. They 
 identical for every client (`alias` resolves the database name at run time) apart
 from the `conversions` alias, which follows that account's optimization event.
 
-Fivetran transformation, remembering both caveats from the top of this file:
+Fivetran transformation — include the `dbt deps` step for the first run (see the
+caveats at the top of this file), and set the client's transformation id in the
+extractor's `CLIENTS` map so it gets triggered on load:
 
 ```
 step 1  Install packages   dbt deps
 step 2  openaiads          dbt run --select +openaiads_campaign_performance +openaiads_ad_group_performance +openaiads_ad_performance
 ```
+
+Deploy order matters: create the transformation **with** `dbt deps` first, then push
+the models and `packages.yml` to the client repo, then trigger it. Pushing first
+leaves that client's other transformations failing until deps runs.

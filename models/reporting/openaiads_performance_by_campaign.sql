@@ -1,9 +1,5 @@
 {{ config (
-    alias = target.database + '_openaiads_performance_by_campaign',
-    materialized = 'incremental',
-    unique_key = 'unique_key',
-    incremental_strategy = 'delete+insert',
-    on_schema_change = 'append_new_columns'
+    alias = target.database + '_openaiads_performance_by_campaign'
 )}}
 
 {#-
@@ -63,15 +59,6 @@ WITH
     FROM {{ ref('_stg_openaiads_campaigns_insights') }}
     {%- if var('currency') != 'USD' %}
     LEFT JOIN currency USING(date)
-    {%- endif %}
-    {% if is_incremental() -%}
-    -- Reprocess whole periods from the start of the year containing (max date - 30d)
-    -- so the week/month/quarter/year roll-ups stay complete; older data is stable.
-    -- 30d matches the sync's default replace window (DEFAULT_DAYS in
-    -- openai_ads_sync.py) -- widen both together if that window grows.
-    -- Reads max(date) from this model, not from the feeder: the feeder is ephemeral.
-    -- Run --full-refresh periodically to refresh campaign names on historical rows.
-    WHERE date >= date_trunc('year', (select dateadd(day,-30,max(date)) from {{ this }}))::date
     {%- endif %}
     ),
 
