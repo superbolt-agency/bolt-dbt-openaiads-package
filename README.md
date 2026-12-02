@@ -130,7 +130,7 @@ equality — allow a cent of tolerance.
 
 ```yaml
 # packages.yml
-  - git: "https://github.com/superbolt-x/bolt-dbt-openaiads-package.git"
+  - git: "https://github.com/superbolt-agency/bolt-dbt-openaiads-package.git"
     revision: main
 ```
 
