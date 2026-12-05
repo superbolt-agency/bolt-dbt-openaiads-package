@@ -1,0 +1,31 @@
+# dbt parse of this package inside a throwaway client-like project (no warehouse needed).
+# Required on main by branch protection: a package change that breaks parse cannot merge.
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pkg
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dbt (server versions)
+        run: pip install -q dbt-core==1.12.4 dbt-redshift==1.11.1
+      - name: dbt parse in a stub project
+        run: |
+          P=$GITHUB_WORKSPACE/pkg; mkdir stub && cd stub
+          name=$(awk '/^name:/{gsub(/["\x27]/,"",$2); print $2; exit}' "$P/dbt_project.yml")
+          { echo "packages:"; echo "  - local: $P"
+            # clients always install bolt-dbt-utils next to the package
+            [ "$name" = bolt_dbt_utils ] || printf '  - git: "https://github.com/superbolt-agency/bolt-dbt-utils.git"\n    revision: main\n'; } > packages.yml
+          printf 'name: stub\nversion: "1.0"\nconfig-version: 2\nprofile: stub\n' > dbt_project.yml
+          printf 'stub:\n  target: ci\n  outputs:\n    ci:\n      type: redshift\n      host: localhost\n      user: ci\n      password: ci\n      port: 5439\n      dbname: ci\n      schema: ci\n      threads: 1\n' > profiles.yml
+          dbt deps --profiles-dir .
+          dbt parse --profiles-dir . --no-partial-parse
